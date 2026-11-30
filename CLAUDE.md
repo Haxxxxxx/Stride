@@ -18,7 +18,9 @@ mockup: Firebase Auth, Firestore, Cloud Functions and real Gemini inference are 
 It is also **not** production-ready — it is being rebuilt on its salvageable core
 against a phased plan (see *Roadmap*).
 
-Phase 0 (this foundation: toolchain, tests, CI, wallet removal) is complete.
+Phase 0 (toolchain, tests, CI, wallet removal) and Phase 1 (roles, data model,
+rules) are complete. The **new** model and rules are in place and fully tested;
+the screens still read the old shape and are rewritten in Phases 2–3.
 
 ---
 
@@ -95,10 +97,17 @@ src/
                      dateUtils, pick, routeAfterAuth
   services/          firebase, firestore, auth, gemini, agentPrompts, agentActions,
                      programGenerator, challenges, squads, notifications
+  domain/model.ts    canonical data model — the contract the rules enforce
   stores/            onboardingStore (Zustand, persisted)
   imports/           Two generated Figma SVG path modules. Do not hand-edit.
   assets/            Five referenced WebP images.
-functions/src/       Cloud Functions: validateBetaCode, sendSignInEmail, stats, admin
+functions/src/
+  auth.ts            role guards for callables (claims, not email addresses)
+  roles.ts           bootstrapAccount, setUserRole, assignMemberToCoach, session freshness
+  counters.ts        triggers that recount memberCount/participantCount/attendeeCount
+  squads.ts          createSquad, joinSquad, leaveSquad, setSquadMemberRole
+  model.ts           server mirror of src/domain/model.ts (drift-tested)
+  index.ts           validateBetaCode, sendSignInEmail, stats, admin backfills
 tests/
   unit/              Vitest
   rules/             Firestore rules (emulator)
@@ -107,72 +116,92 @@ tests/
 
 ---
 
-## Firestore shape (current)
+## Firestore shape
+
+Defined in `src/domain/model.ts`, enforced by `firestore.rules`, proved by
+`tests/rules/`.
 
 ```
-users/{uid}                     profile; `betaValidated` is Functions-only
-  personalization/data          onboarding answers
-  behaviorState/{doc}           streak, alignment, completion counters
-  programs/{programId}          { name, durationWeeks, weeks[], active, createdAt }
-  workoutLogs/{logId}           { completionType, exercises[], completedAt, … }
-  chatHistory, notifications, settings, rateLimits/{YYYY-MM-DD}
+coaches/{coachId}                voice, memberNickname, labels, aiPersona, defaults
+  templates/{templateId}         sessions positioned by dayOffset; drafts hidden
+exercises/{exerciseId}           shared library; coach/admin write
+users/{uid}                      PROFILE ONLY — member-writable
+  sessions/{sessionId}           dated: { date, status, name, blocks[] }
+  logs/{logId}                   { sessionId, startedAt, sets[] }  append-only
+  aiProposals/{proposalId}       server-authored; member may only resolve
+  derived/scores                 server-computed; read-only to every client
+  notifications, settings
+entitlements/{uid}               plan, trialEndsAt, aiBalance   FUNCTIONS-ONLY
+squads/{id}/members/{uid}        join via callable; counters by trigger
 challenges/{id}/participants/{uid}
-squads/{id}/members/{uid}
-betaCodes/{code}                get-only; list denied
-platformStats/{doc}             public read, admin write
+events/{id}/attendees/{uid}      organizer-created meet-ups
+platformStats/{doc}              public read, server write
+betaCodes, _rateLimit, aiUsage, migrations    server-only, no client access
 ```
 
-Phase 1 replaces this with dated `sessions`, coach-owned `templates`, an `exercises`
-library, and a Functions-only `entitlements/{uid}`. See the handover brief.
+Denied outright, and intentionally: `programs`, `workoutLogs`, `behaviorState`,
+`rateLimits`, `walletIndex`. They are the old model.
+
+A member's calendar is a **template plus overrides**, never a private copy of the
+coach's whole program. Sessions are **dated documents**, not positions in a week
+array — the old weekday-index model is why rescheduling was impossible and why the
+same day could show two different consistency numbers.
 
 ---
+
+## Authority model
+
+Read this before touching anything that grants access.
+
+- **Roles are Firebase Auth custom claims** (`member`, `coach`, `organizer`,
+  `admin`), set only by Cloud Functions in `functions/src/roles.ts`. They are never
+  stored on `users/{uid}`, which the member can edit.
+- **`entitlements/{uid}` is Functions-only** — no client, not even an admin client,
+  can write a plan or an AI balance. The rules deny it outright.
+- **Training content requires a live plan.** The gate is in `firestore.rules`, not
+  in the router. The old app gated only in the router, so any signed-in account
+  could read everything straight through the SDK.
+- **Scores, counters and challenge progress are derived.** No client writes them.
+  Counters are recomputed from their subcollection by triggers in
+  `functions/src/counters.ts` — a recount, not a delta, so a lost or replayed
+  invocation cannot drift the number permanently.
+- **Squad join is a callable**, because the invite code must be checked somewhere
+  the member cannot read it, and because roles must never be self-assigned.
+- **Inactivity is checked server-side** against `users/{uid}.lastActiveAt`. Safari
+  clearing storage is not a security control.
+
+`src/domain/model.ts` is the canonical shape. `functions/src/model.ts` mirrors the
+subset the server needs, and `tests/unit/modelDrift.test.ts` fails the build if the
+two — or either of them and `firestore.rules` — ever disagree.
 
 ## Known weaknesses (do not build on these)
 
-These are real and tested, not speculation. Several have `TODO(phase-1)` tests in
-`tests/rules/firestore.rules.test.ts` that assert the current weak behaviour so the
-rewrite has to address them deliberately.
+Still true, and scheduled:
 
-- **Rules do not check `betaValidated`.** The gate exists only in the router, so any
-  signed-in account can reach the data through the SDK. A paid entitlement stored the
-  same way would leak the same way.
-- **`users/{uid}` is self-writable** except for `betaValidated`. Role, plan and balance
-  must never live here.
-- **Challenge progress is self-reported** and participant/member counters are
-  client-written. Squad invite codes are not checked by rules, and a joiner can set
-  their own `role: "leader"`.
-- **AI billing is client-driven.** Inference runs in the browser via Firebase AI Logic
-  against Vertex (pay-as-you-go), gated only by App Check. The daily cap is a
-  client-written counter. There is no API key in the browser — the exposure is spend,
-  not key theft. Phase 4 moves the call server-side behind a metered balance.
-- **The model id is hardcoded** (`gemini-2.5-flash`, `src/services/gemini.ts`). Make it
-  configurable before it is retired.
-- **Workout logging loses in-progress sets** on resume, writes nothing to Firestore until
-  a session ends, and detects timed sets with a loose regex on free text. Phase 3
-  rebuilds the logger as a tested reducer.
-- **Scores disagree with themselves** across screens; `behaviorStore` merges remote and
-  local state by "take the max", which can resurrect a broken streak.
-- **Weekly insight copy is fabricated** (`microLanguage.ts`) — strings like "Volume
-  increased 12% this week" are displayed as if measured. Remove or compute them.
-- **Admin callables trust `token.email`** without checking `email_verified`
-  (`functions/src/index.ts`).
-- **The service worker caches any 200 for a `.js` path** with no update path
-  (`public/sw.js`), so a stale session can cache HTML as JavaScript.
+- **AI billing is client-driven.** Inference runs in the browser via Firebase AI
+  Logic against Vertex (pay-as-you-go), gated only by App Check. There is no API key
+  in the browser — the exposure is spend, not key theft. Phase 4 moves the call
+  server-side behind the metered balance that Phase 1 just created.
+- **The model id is hardcoded** (`gemini-2.5-flash`, `src/services/gemini.ts`).
+- **The screens still read the old data shape.** `Dashboard`, `Progress`,
+  `WorkoutSequenceModal`, `AIAgent` and `behaviorStore` all predate Phase 1 and are
+  rewritten in Phases 2–3. The new rules deny the old collections, so **the app is
+  not deployable until Phase 2/3 land** — see `docs/migration-phase-1.md`.
+- **Workout logging loses in-progress sets** on resume and writes nothing to
+  Firestore until a session ends. Phase 3 rebuilds it as a tested reducer.
+- **Weekly insight copy is fabricated** (`microLanguage.ts`).
+- **The service worker caches any 200 for a `.js` path** with no update path.
 - **Any routing error lands the user on the beta screen** (`routeAfterAuth.ts`).
-- **Email-link sign-in cannot complete inside an installed iOS PWA** (the link opens in
-  Safari). Replace it with a typed code.
-- **iPhone layout**: the shell is a fixed 375×812 frame with a drawn status bar, zoom is
-  disabled in `index.html`, most text is under 11px and most tap targets under 44px.
-  All of that goes with the design system in Phase 6.
-
----
+- **Email-link sign-in cannot complete inside an installed iOS PWA.**
+- **iPhone layout**: fixed 375×812 frame, drawn status bar, zoom disabled, most text
+  under 11px and most tap targets under 44px. Goes with the design system in Phase 6.
 
 ## Roadmap
 
 | Phase | Scope |
 | --- | --- |
 | 0 ✅ | Toolchain, strict TS, lint, tests, CI, emulators, wallet removal, dead-code purge |
-| 1 | Custom-claims roles, new data model, allowlist-first rules with full test coverage |
+| 1 ✅ | Custom-claims roles, new data model, allowlist-first rules with full test coverage |
 | 2 | Coach template authoring, assignment, member calendar (view/edit/reschedule/skip) |
 | 3 | Rebuild workout logging as a tested reducer with a kettlebell-capable model |
 | 4 | Move AI server-side: one callable, stored proposals, per-member metered balance |

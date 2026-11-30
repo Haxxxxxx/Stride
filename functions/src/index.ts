@@ -3,8 +3,25 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { defineSecret } from "firebase-functions/params";
 import * as admin from "firebase-admin";
 import * as nodemailer from "nodemailer";
+import { requireAdmin } from "./auth";
 
 admin.initializeApp();
+
+// ── Phase 1 modules ───────────────────────────────────────────────────────────
+// Roles are custom claims set only by Cloud Functions; counters and squad
+// membership moved server-side because the rules now forbid client writes.
+export {
+  bootstrapAccount,
+  checkSessionFreshness,
+  setUserRole,
+  assignMemberToCoach,
+} from "./roles";
+export {
+  onSquadMemberWritten,
+  onChallengeParticipantWritten,
+  onEventAttendeeWritten,
+} from "./counters";
+export { createSquad, joinSquad, leaveSquad, setSquadMemberRole } from "./squads";
 
 // SMTP secrets — set via: firebase functions:secrets:set SMTP_HOST, etc.
 const smtpHost = defineSecret("SMTP_HOST");
@@ -293,14 +310,11 @@ export const onUserChange = onDocumentWritten("users/{uid}", async () => {
   await aggregateStats();
 });
 
-const ADMIN_EMAILS = ["vinc.charles0@gmail.com"];
+
 
 /** Callable: manually trigger stats refresh (admin only) */
 export const triggerStatsRefresh = onCall(async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Authentication required.");
-  if (!ADMIN_EMAILS.includes(request.auth.token?.email || "")) {
-    throw new HttpsError("permission-denied", "Admin access required.");
-  }
+  requireAdmin(request);
   await aggregateStats();
   return { success: true };
 });
@@ -310,10 +324,7 @@ export const triggerStatsRefresh = onCall(async (request) => {
  * from user docs to all challenge participant docs.
  */
 export const backfillParticipantProfiles = onCall(async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Authentication required.");
-  if (!ADMIN_EMAILS.includes(request.auth.token?.email || "")) {
-    throw new HttpsError("permission-denied", "Admin access required.");
-  }
+  requireAdmin(request);
   const firestore = admin.firestore();
   const challengesSnap = await firestore.collection("challenges").get();
   let updated = 0;
@@ -383,10 +394,7 @@ export const backfillParticipantProfiles = onCall(async (request) => {
  * After running, queries can switch from completedAt string to completedAtMs number.
  */
 export const backfillCompletedAtMs = onCall(async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Authentication required.");
-  if (!ADMIN_EMAILS.includes(request.auth.token?.email || "")) {
-    throw new HttpsError("permission-denied", "Admin access required.");
-  }
+  requireAdmin(request);
   const firestore = admin.firestore();
   const usersSnap = await firestore.collection("users").get();
   let updated = 0;

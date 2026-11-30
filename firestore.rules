@@ -1,121 +1,351 @@
-rules_version='2'
+rules_version = '2';
+
+// STRIDE Firestore security rules.
+//
+// Allowlist-first: every collection is written as an explicit permit, and anything
+// not named here is denied by the catch-all at the bottom. There is no rule that
+// grants access by omission.
+//
+// Invariants these rules exist to hold, each proved in tests/rules/:
+//   1. Roles live in custom claims, never in a document a member can write.
+//   2. Entitlements, plans and AI balance are Functions-only. A member cannot
+//      read their way into spending, or write their way into a plan.
+//   3. Scores, counters and challenge progress are derived. No client writes them.
+//   4. A member can only ever touch their own data.
+//   5. Training content requires an active entitlement — the gate is here, in the
+//      rules, not in the router. The old app gated only in the router, so any
+//      signed-in account could read everything through the SDK.
+//
+// The Admin SDK used by Cloud Functions bypasses all of this, which is how the
+// server-owned fields get written.
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // --- User data: owner can read freely, write with field restrictions ---
+    // ── Identity helpers ────────────────────────────────────────────────────
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+
+    // Custom claims. Absent claim means an ordinary member.
+    function role() {
+      return signedIn() ? request.auth.token.get('role', 'member') : '';
+    }
+
+    function isAdmin()     { return signedIn() && role() == 'admin'; }
+    function isCoach()     { return signedIn() && role() == 'coach'; }
+    function isOrganizer() { return signedIn() && (role() == 'organizer' || role() == 'coach' || isAdmin()); }
+
+    // The coach document this caller owns (coach) or belongs to (member).
+    function claimCoachId() {
+      return signedIn() ? request.auth.token.get('coachId', '') : '';
+    }
+
+    function ownsCoach(coachId) {
+      return isAdmin() || (isCoach() && claimCoachId() == coachId);
+    }
+
+    // ── Entitlement gate ────────────────────────────────────────────────────
+    //
+    // Training content is readable only while the caller's plan is live. Profile
+    // and entitlement reads are deliberately NOT gated, so a lapsed member can
+    // still sign in, see who they are and renew.
+
+    function entitlement(uid) {
+      return get(/databases/$(database)/documents/entitlements/$(uid)).data;
+    }
+
+    function entitlementExists(uid) {
+      return exists(/databases/$(database)/documents/entitlements/$(uid));
+    }
+
+    function hasActivePlan(uid) {
+      return entitlementExists(uid)
+        && entitlement(uid).get('plan', 'none') in ['trial', 'active', 'past_due'];
+    }
+
+    // Staff always have content access; they are not billed as members.
+    function canAccessContent(uid) {
+      return isAdmin() || isCoach() || (isSelf(uid) && hasActivePlan(uid));
+    }
+
+    // ── Field-level helpers ─────────────────────────────────────────────────
+
+    function changed() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function createdKeys() {
+      return request.resource.data.keys();
+    }
+
+    /** True when a write touches none of the named fields. */
+    function touchesNone(fields) {
+      return !changed().hasAny(fields);
+    }
+
+    /** True when a create contains none of the named fields. */
+    function createsNone(fields) {
+      return !createdKeys().hasAny(fields);
+    }
+
+    // Fields a member may never author on their own user document. Everything
+    // here either grants access, grants spend, or is a derived score.
+    function userProtectedFields() {
+      return [
+        'role', 'roles', 'coachId',
+        'plan', 'entitlement', 'entitlements', 'aiBalance', 'balance', 'trialEndsAt',
+        'betaValidated',
+        'lastActiveAt',
+        'streak', 'streakDays', 'alignmentScore', 'consistency', 'totalWorkoutsCompleted',
+        'squadIds', 'challengeIds'
+      ];
+    }
+
+    // Derived fields that must never appear on a member-written session.
+    function sessionProtectedFields() {
+      return ['alignmentScore', 'streakContribution', 'verified'];
+    }
+
+    // ── users/{uid} — profile only ──────────────────────────────────────────
+
     match /users/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      // betaValidated is set by Cloud Functions (Admin SDK) only — prevent client bypass
-      allow create: if request.auth != null && request.auth.uid == uid
-        && !("betaValidated" in request.resource.data);
-      allow update: if request.auth != null && request.auth.uid == uid
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(["betaValidated"]);
+      // A member reads their own profile. A coach reads their own members'.
+      allow get: if isSelf(uid)
+        || isAdmin()
+        || (isCoach() && resource.data.get('coachId', '') == claimCoachId());
 
-      // Subcollections under user doc
-      match /personalization/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+      // Listing users is never a client operation.
+      allow list: if isAdmin();
+
+      allow create: if isSelf(uid) && createsNone(userProtectedFields());
+      allow update: if isSelf(uid) && touchesNone(userProtectedFields());
+
+      // Account deletion goes through a callable so auth, storage and
+      // subcollections are cleaned up together.
+      allow delete: if false;
+
+      // ── Sessions: the member's dated calendar ──
+      match /sessions/{sessionId} {
+        allow read: if canAccessContent(uid)
+          || (isCoach() && claimCoachId() != '' && isCoachOf(uid));
+
+        allow create, update: if isSelf(uid)
+          && hasActivePlan(uid)
+          && createsNone(sessionProtectedFields())
+          && request.resource.data.get('status', 'planned') in
+               ['planned', 'done', 'partial', 'skipped', 'moved']
+          && request.resource.data.date is string;
+
+        allow delete: if isSelf(uid) && hasActivePlan(uid);
       }
-      match /behaviorState/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+
+      // ── Logs: what actually happened ──
+      //
+      // Append-only from the client's point of view: a log may be created and
+      // updated while the session is in progress, but never deleted, because the
+      // scores computed from it must stay reproducible.
+      match /logs/{logId} {
+        allow read: if canAccessContent(uid) || (isCoach() && isCoachOf(uid));
+
+        allow create: if isSelf(uid)
+          && hasActivePlan(uid)
+          && request.resource.data.sessionId is string
+          && request.resource.data.sets is list;
+
+        allow update: if isSelf(uid)
+          && hasActivePlan(uid)
+          && request.resource.data.sessionId == resource.data.sessionId;
+
+        allow delete: if false;
       }
-      match /programs/{programId} {
-        allow read, create, update: if request.auth != null && request.auth.uid == uid;
+
+      // ── AI proposals: written by the server, confirmed by the member ──
+      match /aiProposals/{proposalId} {
+        allow read: if isSelf(uid) || isAdmin();
+
+        // The member never authors a proposal — that is the whole point of the
+        // propose-then-confirm pattern. They may only resolve one.
+        allow create: if false;
+        allow update: if isSelf(uid)
+          && changed().hasOnly(['status', 'resolvedAt'])
+          && request.resource.data.status in ['applied', 'rejected']
+          && resource.data.status == 'pending';
+        allow delete: if false;
       }
-      match /workoutLogs/{logId} {
-        allow read: if request.auth != null && request.auth.uid == uid;
-        allow create: if request.auth != null && request.auth.uid == uid
-          && request.resource.data.completionType in ["full", "partial", "skipped"]
-          && request.resource.data.exercises is list
-          && request.resource.data.completedAt is string;
+
+      // ── Derived scores: read-only to everyone ──
+      match /derived/{docId} {
+        allow read: if isSelf(uid) || isAdmin() || (isCoach() && isCoachOf(uid));
+        allow write: if false;
       }
-      match /programModifications/{modId} {
-        allow read, create: if request.auth != null && request.auth.uid == uid;
-      }
-      match /chatHistory/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
-      }
+
+      // ── Member-owned incidentals ──
       match /notifications/{notifId} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+        allow read: if isSelf(uid);
+        // A member may mark a notification read; the server authors them.
+        allow create: if false;
+        allow update: if isSelf(uid) && changed().hasOnly(['read', 'readAt']);
+        allow delete: if isSelf(uid);
       }
+
       match /settings/{docId} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
-      }
-      // Daily Gemini message counter — enforce max 100 msgs/day server-side
-      match /rateLimits/{dateStr} {
-        allow read: if request.auth != null && request.auth.uid == uid;
-        allow create: if request.auth != null && request.auth.uid == uid
-          && request.resource.data.count == 1;
-        allow update: if request.auth != null && request.auth.uid == uid
-          && request.resource.data.count == resource.data.count + 1
-          && request.resource.data.count <= 100;
+        allow read, write: if isSelf(uid);
       }
     }
 
-    // --- Challenges: anyone can read, creator can update, anyone can increment/decrement participantCount ---
-    match /challenges/{challengeId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-        && request.resource.data.createdBy == request.auth.uid;
-      allow update: if request.auth != null
-        && (resource.data.createdBy == request.auth.uid
-            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["participantCount", "updatedAt"])
-                && (request.resource.data.participantCount == resource.data.participantCount + 1
-                    || (request.resource.data.participantCount == resource.data.participantCount - 1
-                        && request.resource.data.participantCount >= 0))));
-
-      // Participants manage their own docs — progress capped at 100, must be non-negative
-      match /participants/{uid} {
-        allow read: if request.auth != null;
-        allow create: if request.auth != null && request.auth.uid == uid
-          && request.resource.data.progress >= 0
-          && request.resource.data.progress <= 100;
-        allow update: if request.auth != null && request.auth.uid == uid
-          && request.resource.data.progress >= 0
-          && request.resource.data.progress <= 100;
-        allow delete: if request.auth != null && request.auth.uid == uid;
-      }
+    // True when the caller is the coach that the given member belongs to.
+    function isCoachOf(uid) {
+      return isCoach()
+        && claimCoachId() != ''
+        && exists(/databases/$(database)/documents/users/$(uid))
+        && get(/databases/$(database)/documents/users/$(uid)).data.get('coachId', '') == claimCoachId();
     }
 
-    // --- Squads: anyone can read, creator can update/delete ---
-    match /squads/{squadId} {
-      allow read: if request.auth != null;
-      allow create: if request.auth != null
-        && request.resource.data.createdBy == request.auth.uid;
-      // Creator can update, OR any member can increment/decrement memberCount by exactly 1
-      allow update: if request.auth != null
-        && (resource.data.createdBy == request.auth.uid
-            || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(["memberCount", "updatedAt"])
-                && (request.resource.data.memberCount == resource.data.memberCount + 1
-                    || (request.resource.data.memberCount == resource.data.memberCount - 1
-                        && request.resource.data.memberCount >= 0))));
-      allow delete: if request.auth != null && resource.data.createdBy == request.auth.uid;
+    // ── entitlements/{uid} — Functions-only writes ──────────────────────────
 
-      match /members/{uid} {
-        allow read: if request.auth != null;
-        allow create, update, delete: if request.auth != null && request.auth.uid == uid;
-      }
-    }
-
-    // --- Rate limiting: admin SDK only (Cloud Functions) ---
-    match /_rateLimit/{docId} {
-      allow read, write: if false;
-    }
-
-    // --- Public platform stats: readable by anyone (landing page), admin write only ---
-    match /platformStats/{docId} {
-      allow read: if true;
+    match /entitlements/{uid} {
+      // A member may see their own plan and balance so the UI can show them.
+      allow read: if isSelf(uid) || isAdmin();
+      // Nothing a client does may ever change a plan or a balance.
       allow write: if false;
     }
 
-    // --- Beta codes: can read specific code (get), only mark as used if not already used ---
+    // ── coaches/{coachId} and templates ─────────────────────────────────────
+
+    match /coaches/{coachId} {
+      // Voice, nickname and labels are needed by every member of that coach.
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if ownsCoach(coachId);
+
+      match /templates/{templateId} {
+        // Members see published templates belonging to their own coach.
+        allow get: if ownsCoach(coachId)
+          || (signedIn() && claimCoachId() == coachId && resource.data.get('published', false) == true);
+        allow list: if ownsCoach(coachId);
+        allow create, update, delete: if ownsCoach(coachId);
+      }
+    }
+
+    // ── exercises/{id} — shared library ─────────────────────────────────────
+
+    match /exercises/{exerciseId} {
+      allow read: if signedIn();
+      allow create, update, delete: if isCoach() || isAdmin();
+    }
+
+    // ── squads ──────────────────────────────────────────────────────────────
+    //
+    // Joining goes through a callable, which is the only thing that sees the
+    // invite code. Rules never expose the code and never let a member pick a role.
+
+    match /squads/{squadId} {
+      allow get: if signedIn() && (isMemberOfSquad(squadId) || isAdmin());
+      allow list: if isAdmin();
+
+      // Created by a callable so the code is generated server-side and the
+      // creator's membership and the counter are written atomically.
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (isSquadLeader(squadId) && touchesNone(['memberCount', 'code', 'createdBy']));
+
+      match /members/{memberUid} {
+        allow read: if signedIn() && (isMemberOfSquad(squadId) || isAdmin());
+        // Join and leave are callables: they verify the code and move the counter.
+        allow create, delete: if false;
+        // A member controls exactly one thing about themselves here.
+        allow update: if isSelf(memberUid) && changed().hasOnly(['shareProgress']);
+      }
+    }
+
+    function isMemberOfSquad(squadId) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/squads/$(squadId)/members/$(request.auth.uid));
+    }
+
+    function isSquadLeader(squadId) {
+      return isMemberOfSquad(squadId)
+        && get(/databases/$(database)/documents/squads/$(squadId)/members/$(request.auth.uid))
+             .data.get('role', 'member') == 'leader';
+    }
+
+    // ── challenges ──────────────────────────────────────────────────────────
+
+    match /challenges/{challengeId} {
+      allow get, list: if signedIn();
+
+      // Only a coach or admin runs a challenge. Any user being able to create one
+      // and feature it was how the old rules let anyone take the featured slot.
+      allow create: if (isCoach() || isAdmin())
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.get('participantCount', 0) == 0;
+      allow update: if (isAdmin() || (isCoach() && resource.data.createdBy == request.auth.uid))
+        && touchesNone(['participantCount']);
+      allow delete: if isAdmin() || (isCoach() && resource.data.createdBy == request.auth.uid);
+
+      match /participants/{memberUid} {
+        allow read: if signedIn();
+
+        // A member may join themselves, starting at zero progress. Progress is
+        // computed from logs by a Function and is never client-written.
+        allow create: if isSelf(memberUid)
+          && request.resource.data.get('progress', 0) == 0
+          && createsNone(['verified']);
+        allow update: if isSelf(memberUid) && changed().hasOnly(['shareProgress']);
+        allow delete: if isSelf(memberUid);
+      }
+    }
+
+    // ── events — physical meet-ups, created by organizers ───────────────────
+
+    match /events/{eventId} {
+      allow get, list: if signedIn();
+
+      allow create: if isOrganizer()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.get('attendeeCount', 0) == 0;
+      allow update: if (isAdmin() || (isOrganizer() && resource.data.createdBy == request.auth.uid))
+        && touchesNone(['attendeeCount']);
+      allow delete: if isAdmin() || (isOrganizer() && resource.data.createdBy == request.auth.uid);
+
+      match /attendees/{memberUid} {
+        allow read: if signedIn();
+        // A member RSVPs for themselves; a trigger maintains attendeeCount.
+        allow create, update: if isSelf(memberUid)
+          && request.resource.data.rsvp in ['going', 'maybe', 'declined'];
+        allow delete: if isSelf(memberUid);
+      }
+    }
+
+    // ── Server-only collections ─────────────────────────────────────────────
+
     match /betaCodes/{code} {
-      allow get: if request.auth != null;
-      allow list: if false;
-      allow update: if request.auth != null
-        && !resource.data.used
-        && request.resource.data.used == true
-        && request.resource.data.usedBy == request.auth.uid;
+      // Validation moved into a callable that checks and burns in one transaction.
+      // Clients have no business reading these at all.
+      allow read, write: if false;
+    }
+
+    match /_rateLimit/{docId}   { allow read, write: if false; }
+    match /aiUsage/{docId}      { allow read, write: if false; }
+    match /migrations/{docId}   { allow read, write: if false; }
+
+    match /platformStats/{docId} {
+      allow read: if true;   // landing page counters
+      allow write: if false;
+    }
+
+    // ── Default deny ────────────────────────────────────────────────────────
+    //
+    // Anything not explicitly matched above is refused, including any collection
+    // added later that someone forgets to write rules for.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

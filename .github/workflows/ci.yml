@@ -34,8 +34,14 @@ jobs:
 
       - run: npm ci
 
-      - name: Typecheck
+      - name: Typecheck (client)
         run: npm run typecheck
+
+      - name: Install Cloud Functions deps
+        run: npm ci --prefix functions
+
+      - name: Typecheck (Cloud Functions)
+        run: npx tsc --noEmit --project functions/tsconfig.json
 
       - name: Lint
         run: npm run lint
