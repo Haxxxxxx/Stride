@@ -6,7 +6,7 @@ import { isEmailSignInLink, completeEmailSignIn, sendEmailSignInLink } from "../
 import { routeAfterAuth } from "../../utils/routeAfterAuth";
 
 export default function Verify() {
-  const { email, setEmail } = useOnboardingStore();
+  const { email } = useOnboardingStore();
   const hasHydrated = useOnboardingStore.persist.hasHydrated();
   const navigate = useNavigate();
   const [status, setStatus] = useState<"waiting" | "completing" | "success" | "error">("waiting");

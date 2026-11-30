@@ -225,6 +225,7 @@ export async function syncParticipantProfile(
 export function daysRemaining(endDate: string): number {
   // Parse end date as local midnight to avoid timezone offset errors
   const [y, m, d] = endDate.split("-").map(Number);
+  if (y === undefined || m === undefined || d === undefined) return 0;
   const end = new Date(y, m - 1, d, 23, 59, 59); // end of the end date (local)
   const now = new Date();
   const diff = end.getTime() - now.getTime();

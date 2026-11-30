@@ -149,7 +149,8 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
   // exerciseOrder maps position → exercises[] index. Fall back to identity mapping until initialized.
   // Use exerciseOrder if set (length shrinks when exercises are removed — that's valid).
   const resolvedOrder = exerciseOrder.length > 0 ? exerciseOrder : exercises.map((_, i) => i);
-  const currentExercise = exercises[resolvedOrder[currentExerciseIdx]] ?? exercises[0];
+  const resolvedExerciseIdx = resolvedOrder[currentExerciseIdx] ?? 0;
+  const currentExercise = exercises[resolvedExerciseIdx] ?? exercises[0];
   const exerciseName = currentExercise?.name ?? "Exercise";
   const targetSets = currentExercise?.sets ?? 3;
   const rawReps = String(currentExercise?.reps ?? "15");
@@ -312,7 +313,8 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
     // Push frame to video stream
     try {
       const track = (pipVideoRef.current?.srcObject as MediaStream)?.getVideoTracks()[0];
-      if (track && "requestFrame" in track) (track as any).requestFrame();
+      // requestFrame is non-standard (Chromium only) and absent from lib.dom types.
+      if (track && "requestFrame" in track) (track as MediaStreamTrack & { requestFrame(): void }).requestFrame();
     } catch { /* not supported — captureStream auto-captures */ }
   }, []);
 
@@ -561,7 +563,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
           const completedNames = new Set(wip.exerciseLogs.map(l => l.name.toLowerCase()));
           let resumeIdx = -1;
           for (let i = 0; i < currentExercises.length; i++) {
-            if (!completedNames.has(currentExercises[i].name.toLowerCase())) {
+            if (!completedNames.has((currentExercises[i]?.name ?? "").toLowerCase())) {
               resumeIdx = i;
               break;
             }
@@ -865,6 +867,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
     setTimeout(() => { skipLockRef.current = false; }, 300);
     const newOrder = [...resolvedOrder];
     const skippedOriginalIdx = newOrder[currentExerciseIdx];
+    if (skippedOriginalIdx === undefined) return;
     // Remove from current position and push to end
     newOrder.splice(currentExerciseIdx, 1);
     newOrder.push(skippedOriginalIdx);
@@ -891,6 +894,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
     setTimeout(() => { skipLockRef.current = false; }, 300);
     const newOrder = [...resolvedOrder];
     const removedOriginalIdx = newOrder[currentExerciseIdx];
+    if (removedOriginalIdx === undefined) return;
     // Permanently remove from order (don't push to end)
     newOrder.splice(currentExerciseIdx, 1);
     setExerciseOrder(newOrder);
@@ -919,6 +923,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
     const nextIdx = currentExerciseIdx + 1;
     const newOrder = [...resolvedOrder];
     const skippedOriginalIdx = newOrder[nextIdx];
+    if (skippedOriginalIdx === undefined) return;
     newOrder.splice(nextIdx, 1);
     newOrder.push(skippedOriginalIdx);
     setExerciseOrder(newOrder);
@@ -944,6 +949,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
     const nextIdx = currentExerciseIdx + 1;
     const newOrder = [...resolvedOrder];
     const removedOriginalIdx = newOrder[nextIdx];
+    if (removedOriginalIdx === undefined) return;
     // Permanently remove (don't push to end)
     newOrder.splice(nextIdx, 1);
     setExerciseOrder(newOrder);
@@ -1103,7 +1109,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
             <div className={`${MONO} text-[20px] text-[#ff6600] font-bold uppercase max-w-[280px] leading-tight line-clamp-2`}>
               [{String(currentExerciseIdx + 1).padStart(2, "0")}] {exerciseName}
             </div>
-            {skippedExercises.includes(resolvedOrder[currentExerciseIdx]) && status === "active" && (
+            {skippedExercises.includes(resolvedExerciseIdx) && status === "active" && (
               <div className={`${MONO} text-[8px] text-[#ff6600]/70 uppercase tracking-wider mt-0.5`}>
                 Previously deferred
               </div>
@@ -1528,13 +1534,14 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
           {/* TRANSITION SCREEN — between exercises */}
           {/* ============================================================ */}
           {status === "transition" && (() => {
-            const completedEx = exercises[resolvedOrder[currentExerciseIdx]];
+            const completedEx = exercises[resolvedExerciseIdx];
             const completedLog = exerciseLogs[exerciseLogs.length - 1];
             const maxWeight = completedLog ? Math.max(...completedLog.actualSets.map((s) => s.weight), 0) : 0;
             const setsLogged = completedLog ? completedLog.actualSets.length : 0;
             const nextExIdx = currentExerciseIdx + 1;
-            const nextEx = nextExIdx < resolvedOrder.length ? exercises[resolvedOrder[nextExIdx]] : null;
-            const isDeferred = nextEx && skippedExercises.includes(resolvedOrder[nextExIdx]);
+            const nextOriginalIdx = resolvedOrder[nextExIdx];
+            const nextEx = nextOriginalIdx !== undefined ? exercises[nextOriginalIdx] ?? null : null;
+            const isDeferred = nextEx !== null && nextOriginalIdx !== undefined && skippedExercises.includes(nextOriginalIdx);
             return (
               <div className="space-y-5">
                 {/* Completed module summary */}
@@ -1723,6 +1730,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
                   <ul className="space-y-1">
                     {resolvedOrder.map((exIdx, pos) => {
                       const ex = exercises[exIdx];
+                      if (!ex) return null;
                       return (
                         <li key={pos} className={`${MONO} text-[10px] text-white/80`}>
                           · [{String(pos + 1).padStart(2, "0")}] {ex.name} — {ex.sets}x{ex.reps} ({ex.rest} rest)
@@ -1778,7 +1786,7 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
                 >
                   Pause
                 </button>
-                {skippedExercises.includes(resolvedOrder[currentExerciseIdx]) ? (
+                {skippedExercises.includes(resolvedExerciseIdx) ? (
                   <button
                     onClick={handleRemoveExercise}
                     className={`w-full border-2 border-white/30 text-white/70 ${MONO} text-[11px] font-bold uppercase tracking-wider py-3 hover:border-red-500 hover:text-red-400 transition-colors`}
@@ -1805,8 +1813,9 @@ export function WorkoutSequenceModal({ isOpen, onClose, workoutDay, isBonus = fa
 
           {status === "transition" && (() => {
             const nextExIdx = currentExerciseIdx + 1;
-            const nextEx = nextExIdx < resolvedOrder.length ? exercises[resolvedOrder[nextExIdx]] : null;
-            const nextIsDeferred = nextEx && skippedExercises.includes(resolvedOrder[nextExIdx]);
+            const nextOriginalIdx = resolvedOrder[nextExIdx];
+            const nextEx = nextOriginalIdx !== undefined ? exercises[nextOriginalIdx] ?? null : null;
+            const nextIsDeferred = nextEx !== null && nextOriginalIdx !== undefined && skippedExercises.includes(nextOriginalIdx);
             // Only allow skipping next if there will still be exercises after it
             const canSkipNext = nextEx !== null && resolvedOrder.length - (currentExerciseIdx + 1) > 1;
             return (

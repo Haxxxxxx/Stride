@@ -39,27 +39,30 @@ export default function ProgramForging() {
         setStage("saving");
         startAsymptotic(0, 25);
 
+        // The onboarding store holds `null` for unanswered steps; PersonalizationData
+        // uses optional fields. Build the object without ever introducing an explicit
+        // `undefined` value — Firestore rejects those unless ignoreUndefinedProperties
+        // is set, which previously made this write throw for every non-fat-loss goal.
         const personalization: PersonalizationData = {
-          bodyProfile: store.bodyProfile,
-          optimizationGoal: store.optimizationGoal,
-          constraints: store.constraints,
-          sessionTime: store.sessionTime,
-          experience: store.experience,
-          trainingFocuses: store.trainingFocuses,
-          sportFocus: store.sportFocus,
-          equipmentAccess: store.equipmentAccess,
-          gymAccess: store.gymAccess,
-          height: store.height,
-          weight: store.weight,
-          goalWeight: store.optimizationGoal === "fat-loss" ? store.goalWeight : undefined,
+          ...(store.bodyProfile ? { bodyProfile: store.bodyProfile } : {}),
+          ...(store.optimizationGoal ? { optimizationGoal: store.optimizationGoal } : {}),
+          ...(store.constraints ? { constraints: store.constraints } : {}),
+          ...(store.sessionTime ? { sessionTime: store.sessionTime } : {}),
+          ...(store.experience ? { experience: store.experience } : {}),
+          ...(store.trainingFocuses ? { trainingFocuses: store.trainingFocuses } : {}),
+          ...(store.sportFocus ? { sportFocus: store.sportFocus } : {}),
+          ...(store.equipmentAccess ? { equipmentAccess: store.equipmentAccess } : {}),
+          ...(store.gymAccess ? { gymAccess: store.gymAccess } : {}),
+          ...(store.height ? { height: store.height } : {}),
+          ...(store.weight ? { weight: store.weight } : {}),
+          ...(store.optimizationGoal === "fat-loss" && store.goalWeight
+            ? { goalWeight: store.goalWeight }
+            : {}),
         };
 
         await setDocument(`users/${user.uid}/personalization/data`, {
           ...personalization,
-          height: store.height,
-          weight: store.weight,
-          ...(store.optimizationGoal === "fat-loss" ? { goalWeight: store.goalWeight } : {}),
-          selectedAgent: store.selectedAgent,
+          ...(store.selectedAgent ? { selectedAgent: store.selectedAgent } : {}),
         });
 
         // Stage 2: Generate program via LLM (25→92%, slow — this is the long one)

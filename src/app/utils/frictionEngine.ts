@@ -4,6 +4,7 @@
 // For agents Atlas, Orion, and Kade
 
 import { getBehaviorState, maybeExpireInjuryFlag } from "./behaviorStore";
+import { pickRandomOr } from "./pick";
 
 // ============================================================
 // CONTRADICTION DETECTORS
@@ -203,7 +204,7 @@ function getFrictionResponse(flag: DetectorFlag): string {
       pool = GENERAL_FRICTION;
   }
 
-  return pool[Math.floor(Math.random() * pool.length)];
+  return pickRandomOr(pool, "Name the barrier. Then decide.");
 }
 
 // ============================================================
@@ -312,6 +313,15 @@ export function shouldDeliverFriction(): FrictionDecision {
 
   // Select primary detection
   const primaryDetection = detections[0];
+  if (!primaryDetection) {
+    return {
+      eligible: false,
+      flag: null,
+      response: "",
+      agent: "atlas",
+      reason: "No detection to deliver.",
+    };
+  }
   const response = getFrictionResponse(primaryDetection.flag);
 
   // Route to appropriate agent

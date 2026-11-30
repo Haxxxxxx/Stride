@@ -311,23 +311,23 @@ export async function syncFromFirestore(uid: string): Promise<BehaviorState> {
   // Start from remote, then overlay local wins
   for (const key of Object.keys(DEFAULT_STATE) as (keyof BehaviorState)[]) {
     if (maxKeys.includes(key)) {
-      (merged as Record<string, unknown>)[key] = Math.max(
+      (merged as unknown as Record<string, unknown>)[key] = Math.max(
         (local[key] as number) ?? 0,
         (remoteState[key] as number) ?? 0
       );
     } else if (tsKeys.includes(key)) {
-      (merged as Record<string, unknown>)[key] = Math.max(
+      (merged as unknown as Record<string, unknown>)[key] = Math.max(
         (local[key] as number) ?? 0,
         (remoteState[key] as number) ?? 0
       );
     } else if (key === "injuryFlag" || key === "burnoutFlag" || key === "deloadRecommended") {
       // Safety flags: always prefer remote (server is authoritative)
-      (merged as Record<string, unknown>)[key] = remoteState[key];
+      (merged as unknown as Record<string, unknown>)[key] = remoteState[key];
     } else {
       // For strings, arrays, objects: prefer remote if non-default, else keep local
       const remoteVal = remoteState[key];
       const localVal = local[key];
-      (merged as Record<string, unknown>)[key] =
+      (merged as unknown as Record<string, unknown>)[key] =
         remoteVal !== undefined && remoteVal !== DEFAULT_STATE[key] ? remoteVal : localVal;
     }
   }
@@ -585,9 +585,6 @@ export function checkMissedWorkout(totalTrainingDays: number): void {
   // Check if a training day was missed since the last recorded event.
   // Count how many TRAINING DAYS (not calendar days) have passed since lastRecorded.
   // This prevents false misses over weekends/rest days.
-  const todayDow = new Date().getDay();
-  const todayIdx = todayDow === 0 ? 6 : todayDow - 1; // Mon=0..Sun=6
-  const isTrainingDay = todayIdx < totalTrainingDays;
 
   // Count training days between lastRecorded and now
   const lastDate = new Date(lastRecorded);

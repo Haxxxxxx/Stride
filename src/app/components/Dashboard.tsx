@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import svgPaths from "../../imports/svg-2gts8wf65t";
 import { CircularProgress } from "./CircularProgress";
-import { WorkoutSequenceModal, loadAnyWIP, loadRegularWIP, loadBonusWIP, type WorkoutWIP } from "./WorkoutSequenceModal";
+import { WorkoutSequenceModal, loadRegularWIP, loadBonusWIP, type WorkoutWIP } from "./WorkoutSequenceModal";
 import { SystemMessage } from "./SystemMessage";
 import { getRandomMessage, getStreakMilestoneMessage } from "../utils/microLanguage";
 import { getBehaviorState, recordLogin, checkMissedWorkout } from "../utils/behaviorStore";
@@ -556,6 +556,7 @@ function OperationsList({ todayWorkout, todayCompleted, completedExerciseNames, 
     if (to < 0 || to >= exercises.length) return;
     const reordered = [...exercises];
     const [moved] = reordered.splice(from, 1);
+    if (!moved) return;
     reordered.splice(to, 0, moved);
     onReorder?.(reordered);
   };
@@ -700,7 +701,7 @@ function OperationsList({ todayWorkout, todayCompleted, completedExerciseNames, 
 }
 
 function CoreCircuit({ activeProgram, currentWeek, todayWorkout, isRestDay, onQuickWorkout }: {
-  activeProgram: (Program & { id?: string; createdAt?: string }) | null;
+  activeProgram: (Program & { id?: string }) | null;
   currentWeek: number;
   todayWorkout: WorkoutDay | null;
   isRestDay: boolean;
@@ -837,7 +838,7 @@ export default function Dashboard() {
   const [showLoginMessage, setShowLoginMessage] = useState(true);
   const [callsign, setCallsign] = useState("Operator");
   const [avatarUrl, setAvatarUrl] = useState<string | undefined>();
-  const [activeProgram, setActiveProgram] = useState<(Program & { id?: string; createdAt?: string }) | null>(null);
+  const [activeProgram, setActiveProgram] = useState<(Program & { id?: string }) | null>(null);
   const [weekLogs, setWeekLogs] = useState<Map<string, DashboardWorkoutLog>>(new Map());
   const [unreadCount, setUnreadCount] = useState(0);
   const [refreshKey, setRefreshKey] = useState(0);
@@ -917,11 +918,7 @@ export default function Dashboard() {
       `users/${user.uid}/programs`,
       [where("active", "==", true), limit(1)],
       (programs) => {
-        if (programs.length > 0) {
-          setActiveProgram(programs[0]);
-        } else {
-          setActiveProgram(null);
-        }
+        setActiveProgram(programs[0] ?? null);
         setProgramLoaded(true);
       }
     );
@@ -1325,7 +1322,7 @@ export default function Dashboard() {
                 Generate New Protocol →
               </Link>
               <button
-                onClick={() => { try { localStorage.setItem("stride_dismissed_expiry", activeProgram?.id ?? ""); } catch {} setRefreshKey(k => k + 1); }}
+                onClick={() => { try { localStorage.setItem("stride_dismissed_expiry", activeProgram?.id ?? ""); } catch { /* refresh anyway */ } setRefreshKey(k => k + 1); }}
                 className="flex-1 border border-white/30 text-white/60 font-['JetBrains_Mono',monospace] text-[10px] font-bold uppercase tracking-wider py-3 hover:border-white/50 hover:text-white/80 transition-colors"
               >
                 Continue Current →

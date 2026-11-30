@@ -59,6 +59,8 @@ export interface Program {
   name: string;
   durationWeeks: number;
   weeks: Week[];
+  /** Firestore server timestamp, present on any program read back from storage. */
+  createdAt?: unknown;
 }
 
 export interface PersonalizationData {
@@ -382,9 +384,9 @@ function buildFallbackDay(focus: string, count: number): Exercise[] {
   // If no match, use general mix
   if (selected.length === 0) {
     selected.push(
-      ...pools.chest.slice(0, 2),
-      ...pools.legs.slice(0, 2),
-      ...pools.abs.slice(0, 1),
+      ...(pools.chest ?? []).slice(0, 2),
+      ...(pools.legs ?? []).slice(0, 2),
+      ...(pools.abs ?? []).slice(0, 1),
     );
   }
 
@@ -400,8 +402,8 @@ function lowerReps(reps: string): string {
   // Handle ranges like "8-10"
   const rangeMatch = reps.match(/^(\d+)-(\d+)$/);
   if (rangeMatch) {
-    const low = Math.max(4, parseInt(rangeMatch[1]) - 3);
-    const high = Math.max(low + 2, parseInt(rangeMatch[2]) - 3);
+    const low = Math.max(4, parseInt(rangeMatch[1] ?? "0") - 3);
+    const high = Math.max(low + 2, parseInt(rangeMatch[2] ?? "0") - 3);
     return `${low}-${high}`;
   }
   // Handle single numbers
@@ -476,7 +478,7 @@ function buildFallbackProgram(data: PersonalizationData): Program {
       days: Array.from({ length: Math.min(daysPerWeek, exercisePool.length) }, (_, di) => ({
         dayNumber: di + 1,
         name: `Session ${String.fromCharCode(65 + di)}`,
-        exercises: exercisePool[di % exercisePool.length].map((ex) => {
+        exercises: (exercisePool[di % exercisePool.length] ?? []).map((ex) => {
           switch (weekType) {
             case 'accumulation':
               // Week 1: base, Week 2: +1 set

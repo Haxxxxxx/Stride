@@ -429,7 +429,7 @@ function JoinSquadModal({
                   } else {
                     setError(result.error ?? "Failed to join squad");
                   }
-                } catch (err) {
+                } catch {
                   setError("Failed to join squad");
                 } finally {
                   setJoining(false);
@@ -549,8 +549,8 @@ export default function Challenges() {
     switch (featuredChallenge.targetType) {
       case "consistency": {
         // Use 14d window to match syncChallengeProgress calculation
-        const completed14d = (behaviorState as Record<string, unknown>).workoutsCompleted14d as number | undefined ?? behaviorState.workoutsCompletedThisWeek;
-        const skipped14d = (behaviorState as Record<string, unknown>).workoutsSkipped14d as number | undefined ?? behaviorState.workoutsSkippedThisWeek;
+        const completed14d = (behaviorState as unknown as Record<string, unknown>).workoutsCompleted14d as number | undefined ?? behaviorState.workoutsCompletedThisWeek;
+        const skipped14d = (behaviorState as unknown as Record<string, unknown>).workoutsSkipped14d as number | undefined ?? behaviorState.workoutsSkippedThisWeek;
         const total = completed14d + skipped14d;
         return total > 0 ? Math.round((completed14d / total) * 100) : 0;
       }

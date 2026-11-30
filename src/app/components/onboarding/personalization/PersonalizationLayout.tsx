@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router";
-import { ReactNode } from "react";
+import type { ReactNode } from "react";
 
 interface PersonalizationLayoutProps {
   step: number;

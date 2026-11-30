@@ -67,7 +67,7 @@ function findExercise(
   if (!query) return null;
 
   // Tier 1: exact normalized match ("Bench Press" → "bench press")
-  let idx = day.exercises.findIndex((e) => normalizeName(e.name) === query);
+  const idx = day.exercises.findIndex((e) => normalizeName(e.name) === query);
   if (idx !== -1) return { week, day, exerciseIndex: idx };
 
   // Tier 2: single substring match ("bench press" matches "Barbell Bench Press",
@@ -77,7 +77,7 @@ function findExercise(
     .map((e, i) => ({ i, name: normalizeName(e.name) }))
     .filter((e) => e.name.includes(query));
   if (substringMatches.length === 1) {
-    return { week, day, exerciseIndex: substringMatches[0].i };
+    return { week, day, exerciseIndex: substringMatches[0]!.i };
   }
 
   // Tier 3: all query tokens appear in the exercise name (handles reordering
@@ -89,7 +89,7 @@ function findExercise(
       .map((e, i) => ({ i, name: normalizeName(e.name) }))
       .filter((e) => queryTokens.every((t) => e.name.includes(t)));
     if (tokenMatches.length === 1) {
-      return { week, day, exerciseIndex: tokenMatches[0].i };
+      return { week, day, exerciseIndex: tokenMatches[0]!.i };
     }
   }
 
@@ -285,6 +285,12 @@ async function handleAdjustVolume(
   }
 
   const currentEx = found.day.exercises[found.exerciseIndex];
+  if (!currentEx) {
+    return {
+      type: "data",
+      data: { error: `Exercise "${exerciseName}" not found in week ${weekNum}, day ${dayNum}.` },
+    };
+  }
   const newSets = (args.sets as number) ?? currentEx.sets;
   const newReps = (args.reps as string) ?? currentEx.reps;
   const newRest = (args.rest as string) ?? currentEx.rest;
@@ -310,7 +316,7 @@ async function handleAdjustVolume(
       const week = updatedWeeks.find((w) => w.weekNumber === weekNum)!;
       const day = week.days.find((d) => d.dayNumber === dayNum)!;
       day.exercises[match.exerciseIndex] = {
-        ...day.exercises[match.exerciseIndex],
+        ...day.exercises[match.exerciseIndex]!,
         sets: newSets,
         reps: newReps,
         rest: newRest,
@@ -618,8 +624,10 @@ async function handleGetRecentPerformance(
 
   // Calculate trends
   const allMaxWeights = limited.map(e => e.maxWeight).reverse(); // oldest→newest
-  const trend = allMaxWeights.length >= 2
-    ? allMaxWeights[allMaxWeights.length - 1] > allMaxWeights[0] ? "increasing" : allMaxWeights[allMaxWeights.length - 1] < allMaxWeights[0] ? "decreasing" : "stable"
+  const firstMax = allMaxWeights[0];
+  const lastMax = allMaxWeights[allMaxWeights.length - 1];
+  const trend = allMaxWeights.length >= 2 && firstMax !== undefined && lastMax !== undefined
+    ? lastMax > firstMax ? "increasing" : lastMax < firstMax ? "decreasing" : "stable"
     : "insufficient data";
 
   return {
@@ -814,7 +822,7 @@ async function handleLogActivity(
   }, false);
 
   // Update behavior state: activities count as training effort for streaks & consistency
-  const { recordWorkoutCompleted, getBehaviorState } = await import("../app/utils/behaviorStore");
+  const { recordWorkoutCompleted } = await import("../app/utils/behaviorStore");
   const updatedState = recordWorkoutCompleted();
 
   // Sync challenge progress + send notification

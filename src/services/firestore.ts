@@ -44,7 +44,7 @@ async function ensureAuthReady(): Promise<void> {
       unsubscribe();
       clearTimeout(timeout);
       if (u) {
-        u.getIdToken().then(resolve).catch(resolve);
+        u.getIdToken().then(() => resolve()).catch(() => resolve());
       } else {
         resolve();
       }
@@ -66,16 +66,44 @@ export async function getDocumentFresh<T = DocumentData>(path: string): Promise<
   return snap.exists() ? ({ id: snap.id, ...snap.data() } as T) : null;
 }
 
+/**
+ * Recursively drop keys whose value is `undefined`.
+ *
+ * The Firestore SDK throws on an explicit `undefined` value unless the app opts
+ * into `ignoreUndefinedProperties`, which this app deliberately does not (it would
+ * silently swallow genuine mistakes). Object spread preserves an explicit
+ * `undefined` key, so callers building a payload from optional fields could easily
+ * produce one by accident — that is exactly how onboarding used to fail for every
+ * goal except fat loss. Stripping here makes the whole write path safe by default.
+ *
+ * Exported for direct unit testing.
+ */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((v) => stripUndefined(v)) as unknown as T;
+  }
+  // Leave class instances (Timestamp, FieldValue, GeoPoint, Date, …) untouched
+  if (value === null || typeof value !== "object") return value;
+  if (Object.getPrototypeOf(value) !== Object.prototype) return value;
+
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v === undefined) continue;
+    out[k] = stripUndefined(v);
+  }
+  return out as T;
+}
+
 // Generic typed set (merge by default)
 export async function setDocument(path: string, data: DocumentData, merge = true) {
   await ensureAuthReady();
-  return setDoc(doc(db, path), { ...data, updatedAt: serverTimestamp() }, { merge });
+  return setDoc(doc(db, path), { ...stripUndefined(data), updatedAt: serverTimestamp() }, { merge });
 }
 
 // Generic typed update
 export async function updateDocument(path: string, data: DocumentData) {
   await ensureAuthReady();
-  return updateDoc(doc(db, path), { ...data, updatedAt: serverTimestamp() });
+  return updateDoc(doc(db, path), { ...stripUndefined(data), updatedAt: serverTimestamp() });
 }
 
 // Delete

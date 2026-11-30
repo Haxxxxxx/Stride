@@ -373,6 +373,9 @@ const screens = [
 
 export function AppScreens() {
   const [activeScreen, setActiveScreen] = useState(0);
+  // `screens` is a non-empty module constant; fall back to the first entry so the
+  // index access is total rather than asserted.
+  const current = screens[activeScreen] ?? screens[0]!;
 
   return (
     <section id="screens" className="bg-black py-24 md:py-32 relative">
@@ -417,7 +420,7 @@ export function AppScreens() {
               {/* Phone frame glow */}
               <div className="absolute -inset-4 bg-[#f60]/5 blur-xl" />
               <div className="relative">
-                {screens[activeScreen].mockup}
+                {current.mockup}
               </div>
             </div>
           </div>
@@ -432,11 +435,11 @@ export function AppScreens() {
             </div>
 
             <h3 className="font-['JetBrains_Mono'] text-[20px] md:text-[24px] tracking-[1px] uppercase text-white mb-4">
-              {screens[activeScreen].label}
+              {current.label}
             </h3>
 
             <p className="font-['JetBrains_Mono'] text-[12px] leading-[2] text-white/40 max-w-md">
-              {screens[activeScreen].description}
+              {current.description}
             </p>
 
             <div className="mt-8 flex flex-col gap-3">

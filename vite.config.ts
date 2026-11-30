@@ -32,21 +32,6 @@ export default defineConfig({
     alias: {
       // Alias @ to the src directory
       '@': path.resolve(__dirname, './src'),
-      // Polyfill buffer for Solana wallet-adapter (uses Node.js Buffer)
-      'buffer': 'buffer/',
-    },
-  },
-
-  // Polyfill Node.js globals for Solana wallet-adapter
-  define: {
-    'process.env': {},
-  },
-  optimizeDeps: {
-    include: ["buffer"],
-    esbuildOptions: {
-      define: {
-        global: "globalThis",
-      },
     },
   },
 
@@ -66,10 +51,8 @@ export default defineConfig({
           'firebase-ai': ['firebase/ai'],
           // Storage — only used for avatar upload (Profile + CreateProfile)
           'firebase-storage': ['firebase/storage'],
-          // Functions — only used at auth boundaries (sendSignInEmail, walletSignIn, validateBetaCode)
+          // Functions — only used at auth boundaries (sendSignInEmail, validateBetaCode)
           'firebase-functions': ['firebase/functions'],
-          // Solana — isolated to lazy-loaded WalletConnectButton
-          'solana': ['@solana/web3.js', '@solana/wallet-adapter-base', '@solana/wallet-adapter-react'],
           // State + utilities
           'state': ['zustand'],
         },

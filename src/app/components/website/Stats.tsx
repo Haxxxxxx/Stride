@@ -30,7 +30,7 @@ function AnimatedNumber({ target, suffix }: { target: number; suffix: string }) 
   useEffect(() => {
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (entry.isIntersecting && !hasAnimated) {
+        if (entry?.isIntersecting && !hasAnimated) {
           setHasAnimated(true);
           const duration = 2000;
           const startTime = performance.now();
