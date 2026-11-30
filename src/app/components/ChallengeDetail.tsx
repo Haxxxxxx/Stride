@@ -209,6 +209,9 @@ export default function ChallengeDetail() {
           <button
             onClick={async () => {
               if (!user || !id) return;
+              // TODO(phase-5): replace with an in-app confirm modal — a native dialog
+              // is dismissed unpredictably inside an installed iOS PWA.
+              // eslint-disable-next-line no-restricted-globals
               if (!confirm("Leave this challenge?")) return;
               setLeaving(true);
               try {

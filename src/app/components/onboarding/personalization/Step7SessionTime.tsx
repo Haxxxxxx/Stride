@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router";
 import PersonalizationLayout from "./PersonalizationLayout";
 import { useOnboardingStore, getTotalSteps, getCurrentStepNumber } from "../../../../stores/onboardingStore";
+import type { SessionTime } from "../../../../stores/onboardingStore";
 
 export default function Step7SessionTime() {
   const navigate = useNavigate();

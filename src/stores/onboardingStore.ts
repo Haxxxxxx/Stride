@@ -21,6 +21,18 @@ export interface OnboardingState {
   selectedAgent: "atlas" | "orion" | "kade" | null;
 }
 
+/** Non-null value types for each personalization answer, for option tables in the step screens. */
+export type BodyProfile = NonNullable<OnboardingState["bodyProfile"]>;
+export type OptimizationGoal = NonNullable<OnboardingState["optimizationGoal"]>;
+export type Constraint = OnboardingState["constraints"][number];
+export type SessionTime = NonNullable<OnboardingState["sessionTime"]>;
+export type Experience = NonNullable<OnboardingState["experience"]>;
+export type TrainingFocus = OnboardingState["trainingFocuses"][number];
+export type SportFocus = OnboardingState["sportFocus"][number];
+export type EquipmentAccess = OnboardingState["equipmentAccess"][number];
+export type GymAccess = NonNullable<OnboardingState["gymAccess"]>;
+export type SelectedAgent = NonNullable<OnboardingState["selectedAgent"]>;
+
 interface OnboardingActions {
   setEmail: (email: string) => void;
   setCallsign: (callsign: string) => void;

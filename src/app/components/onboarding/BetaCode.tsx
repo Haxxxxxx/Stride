@@ -23,7 +23,7 @@ export default function BetaCode() {
     if (clean.length > 1) {
       const newCode = [...code];
       for (let i = 0; i < clean.length && index + i < 6; i++) {
-        newCode[index + i] = clean[i];
+        newCode[index + i] = clean[i] ?? "";
       }
       setCode(newCode);
       const nextIndex = Math.min(index + clean.length, 5);
@@ -47,7 +47,7 @@ export default function BetaCode() {
     if (!pasted) return;
     const newCode = [...code];
     for (let i = 0; i < pasted.length && i < 6; i++) {
-      newCode[i] = pasted[i];
+      newCode[i] = pasted[i] ?? "";
     }
     setCode(newCode);
     const nextIndex = Math.min(pasted.length, 5);

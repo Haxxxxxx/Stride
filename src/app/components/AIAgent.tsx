@@ -172,19 +172,21 @@ function buildGeminiHistory(messages: Message[]): { role: "user" | "model"; part
   for (const msg of relevant) {
     const role = msg.type === "user" ? "user" as const : "model" as const;
     // Avoid consecutive same-role entries (Gemini requirement)
-    if (history.length > 0 && history[history.length - 1].role === role) {
-      history[history.length - 1].parts[0].text += "\n" + msg.text;
+    const tail = history[history.length - 1];
+    const tailPart = tail?.parts[0];
+    if (tail && tailPart && tail.role === role) {
+      tailPart.text += "\n" + msg.text;
     } else {
       history.push({ role, parts: [{ text: msg.text }] });
     }
   }
 
   // Gemini requires history to start with "user" role
-  while (history.length > 0 && history[0].role !== "user") {
+  while (history.length > 0 && history[0]?.role !== "user") {
     history.shift();
   }
   // Gemini requires history to end with "model" role
-  while (history.length > 0 && history[history.length - 1].role !== "model") {
+  while (history.length > 0 && history[history.length - 1]?.role !== "model") {
     history.pop();
   }
 
@@ -281,11 +283,7 @@ export default function AIAgent() {
       `users/${user.uid}/programs`,
       [where("active", "==", true), limit(1)],
       (programs) => {
-        if (programs.length > 0) {
-          setActiveProgram(programs[0]);
-        } else {
-          setActiveProgram(null);
-        }
+        setActiveProgram(programs[0] ?? null);
       }
     );
     return unsub;
@@ -688,7 +686,7 @@ export default function AIAgent() {
         if (msg.includes("429") && attempt < MAX_RETRIES) {
           // Exponential backoff: 5s → 10s (capped from suggested delay)
           const delayMatch = msg.match(/retry in ([\d.]+)s/i);
-          const baseSec = delayMatch ? parseFloat(delayMatch[1]) : 5;
+          const baseSec = delayMatch?.[1] ? parseFloat(delayMatch[1]) : 5;
           const delaySec = Math.min(baseSec * (attempt + 1), 15);
           await new Promise((r) => setTimeout(r, delaySec * 1000));
           continue;
@@ -724,8 +722,9 @@ export default function AIAgent() {
         const intermediateText = safeText(followUp.response);
         if (intermediateText) addAgentMessage(intermediateText);
 
-        if (depth < 3) {
-          await handleFunctionCall(session, chainedCalls[0], depth + 1);
+        const nextCall = chainedCalls[0];
+        if (depth < 3 && nextCall) {
+          await handleFunctionCall(session, nextCall, depth + 1);
           return;
         }
         // Chain limit reached — let Gemini's text response through
@@ -862,6 +861,7 @@ export default function AIAgent() {
       let proposalSeen = false;
       for (let i = 0; i < functionCalls.length; i++) {
         const fc = functionCalls[i];
+        if (!fc) continue;
         if (proposalSeen) {
           // Acknowledge extra parallel calls with a synthetic failure so Gemini
           // doesn't deadlock waiting for a response. The user will confirm the
@@ -900,9 +900,10 @@ export default function AIAgent() {
         // Use sanitized input (not raw userInput) to preserve prompt injection protection
         const retryResult = await sendWithRetry(toolSession, sanitizedInput);
         const retryFCs = retryResult.response.functionCalls();
-        if (retryFCs && retryFCs.length > 0) {
+        const firstRetryCall = retryFCs?.[0];
+        if (firstRetryCall) {
           toolConversationRef.current = true;
-          await handleFunctionCall(toolSession, retryFCs[0], 0);
+          await handleFunctionCall(toolSession, firstRetryCall, 0);
           deliverFriction();
           return;
         }
@@ -940,10 +941,20 @@ export default function AIAgent() {
     deliverFriction();
   };
 
-  /** Fallback: template-based agentLayer */
-  const handleTemplateFallback = (userInput: string) => {
-    const { mode, response } = getAgentResponse(userInput);
-    addAgentMessage(response, mode);
+  /**
+   * Fallback when the model call fails.
+   *
+   * This used to call `getAgentResponse`, which was never imported — so the
+   * fallback threw a ReferenceError and the user got nothing at all. Until the
+   * agent moves server-side, say plainly that the link is down rather than
+   * inventing a canned coaching reply that looks like the real agent.
+   */
+  const handleTemplateFallback = (_userInput: string) => {
+    setMessages(prev => [...prev, {
+      type: "system",
+      text: "NEURAL LINK DOWN — no response available. Try again in a moment.",
+      timestamp: getTimestamp(),
+    }]);
     deliverFriction();
   };
 
@@ -1063,8 +1074,8 @@ export default function AIAgent() {
       // Parse weekNumber/dayNumber from the proposal description
       const weekMatch = pendingProposal.description.match(/Week (\d+)/);
       const dayMatch = pendingProposal.description.match(/Day (\d+)/);
-      const editedWeekNum = weekMatch ? parseInt(weekMatch[1]) : null;
-      const editedDayNum = dayMatch ? parseInt(dayMatch[1]) : null;
+      const editedWeekNum = weekMatch?.[1] ? parseInt(weekMatch[1]) : null;
+      const editedDayNum = dayMatch?.[1] ? parseInt(dayMatch[1]) : null;
 
       // Build programData showing only the edited section
       let editedProgramData: Message["programData"] | undefined;
@@ -1332,9 +1343,9 @@ export default function AIAgent() {
                 {/* Program data view — compact card for single-day, full tree for multi-week */}
                 {message.programData && (() => {
                   const weeks = message.programData.weeks;
-                  const isSingleDay = weeks.length === 1 && weeks[0].days.length === 1;
-                  if (isSingleDay) {
-                    const day = weeks[0].days[0];
+                  const onlyWeek = weeks.length === 1 ? weeks[0] : undefined;
+                  const day = onlyWeek?.days.length === 1 ? onlyWeek.days[0] : undefined;
+                  if (day) {
                     const totalSets = day.exercises.reduce((s, e) => s + e.sets, 0);
                     return (
                       <div className="border border-[#ff6600]/40 bg-[#ff6600]/[0.03] mt-3 p-3">
@@ -1476,7 +1487,7 @@ export default function AIAgent() {
                   <div className="space-y-2">
                     {message.planData?.exercises.map((exercise, i) => {
                       // Show day label header when it changes
-                      const prevDay = i > 0 ? message.planData!.exercises[i - 1].dayLabel : null;
+                      const prevDay = i > 0 ? message.planData?.exercises[i - 1]?.dayLabel ?? null : null;
                       const showDayHeader = exercise.dayLabel && exercise.dayLabel !== prevDay;
                       return (
                         <div key={i}>

@@ -17,9 +17,13 @@ const firebaseConfig = {
 
 export const app = initializeApp(firebaseConfig);
 
-// App Check MUST be initialized before Auth/Firestore so they register the token provider
+// App Check MUST be initialized before Auth/Firestore so they register the token provider.
+// The debug token comes from the environment — never commit one. Generate a token in the
+// Firebase console (App Check → Apps → Manage debug tokens) and put it in .env.local as
+// VITE_APPCHECK_DEBUG_TOKEN. `true` asks the SDK to mint a fresh one and log it instead.
 if (import.meta.env.DEV) {
-  (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = "9ac567e9-e95c-4f6c-b002-58f715c3a832";
+  const debugToken = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN;
+  (self as unknown as Record<string, unknown>).FIREBASE_APPCHECK_DEBUG_TOKEN = debugToken || true;
 }
 export let appCheck: AppCheck | null = null;
 const recaptchaKey = import.meta.env.VITE_RECAPTCHA_SITE_KEY;

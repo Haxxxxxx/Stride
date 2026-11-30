@@ -3,6 +3,7 @@
 // Rules: Rotate randomly, never repeat consecutively, max 1-3 lines, context-aware
 
 import { getBehaviorState, updateBehaviorState } from "./behaviorStore";
+import { pickRandomAvoiding } from "./pick";
 
 // ============================================================
 // 1. LOGIN TRIGGER (user opens app)
@@ -204,24 +205,18 @@ export function getRandomMessage(category: MessageCategory): string {
   const state = getBehaviorState();
   const lastIndex = state.lastShownIndices[category] ?? -1;
 
-  let newIndex: number;
-  if (messages.length === 1) {
-    newIndex = 0;
-  } else {
-    do {
-      newIndex = Math.floor(Math.random() * messages.length);
-    } while (newIndex === lastIndex);
-  }
+  const picked = pickRandomAvoiding(messages, lastIndex);
+  if (!picked) return "";
 
   // Save the index to prevent consecutive repeats
   updateBehaviorState({
     lastShownIndices: {
       ...state.lastShownIndices,
-      [category]: newIndex,
+      [category]: picked.index,
     },
   });
 
-  return messages[newIndex];
+  return picked.value;
 }
 
 // Get streak milestone message if applicable
@@ -234,7 +229,7 @@ export function getStreakMilestoneMessage(streakDays: number): string | null {
   for (const milestone of milestoneKeys) {
     if (streakDays >= milestone && state.lastStreakMilestone < milestone) {
       updateBehaviorState({ lastStreakMilestone: milestone });
-      return STREAK_MILESTONES[milestone];
+      return STREAK_MILESTONES[milestone] ?? null;
     }
   }
 

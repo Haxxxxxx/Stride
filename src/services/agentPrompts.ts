@@ -162,6 +162,10 @@ export function buildSystemPrompt(agent: AgentId, context: AgentContext): string
   }
   const parts: string[] = [personality, "", BASE];
 
+  // Behavioral state — declared before the program block, which reads it on rest days.
+  // (Previously declared below, which threw a TDZ ReferenceError on every rest day.)
+  const bs = context.behaviorState;
+
   // Active program + today's day mapping
   if (context.activeProgram) {
     const ap = context.activeProgram;
@@ -186,7 +190,6 @@ export function buildSystemPrompt(agent: AgentId, context: AgentContext): string
   }
 
   // Behavioral state (single line)
-  const bs = context.behaviorState;
   parts.push("", `STATE: streak=${bs.streakDays}d align=${bs.alignmentScore}/100 done=${bs.workoutsCompletedThisWeek}/wk skipped=${bs.workoutsSkippedThisWeek}/wk total=${bs.totalWorkoutsCompleted} missed=${bs.consecutiveMissedSessions} weeksSinceDeload=${bs.weeksSinceLastDeload || 0} deloadFlag=${bs.deloadRecommended || false}`);
 
   // User profile (compact but complete)

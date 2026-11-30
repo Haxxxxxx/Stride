@@ -4,15 +4,13 @@ import {
   sendSignInLinkToEmail,
   signInWithPopup,
   signInWithRedirect,
-  signInWithCustomToken,
   getRedirectResult,
   GoogleAuthProvider,
   signOut,
   onAuthStateChanged,
   type User,
 } from "firebase/auth";
-import { httpsCallable } from "firebase/functions";
-import { auth, functions } from "./firebase";
+import { auth } from "./firebase";
 
 const googleProvider = new GoogleAuthProvider();
 
@@ -57,34 +55,6 @@ export async function signInWithGoogle() {
 // Check for redirect result on page load (for Google redirect flow)
 export async function checkRedirectResult() {
   return getRedirectResult(auth);
-}
-
-/**
- * Wallet auth — persistent identity linked to Solana wallet address.
- * 1. Signs a message with the wallet to prove ownership
- * 2. Calls walletSignIn Cloud Function which verifies signature + returns custom token
- * 3. Signs in with the custom token for a stable Firebase uid
- */
-export async function signInWithWallet(
-  publicKey: string,
-  signMessage: (message: Uint8Array) => Promise<Uint8Array>
-) {
-  const message = `Sign in to STRIDE with wallet ${publicKey} at ${Date.now()}`;
-  const messageBytes = new TextEncoder().encode(message);
-  const signatureBytes = await signMessage(messageBytes);
-
-  const walletSignInFn = httpsCallable<
-    { walletAddress: string; signature: number[]; message: string },
-    { token: string }
-  >(functions, "walletSignIn");
-
-  const result = await walletSignInFn({
-    walletAddress: publicKey,
-    signature: Array.from(signatureBytes),
-    message,
-  });
-
-  return signInWithCustomToken(auth, result.data.token);
 }
 
 export async function logOut() {

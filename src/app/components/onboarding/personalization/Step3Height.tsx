@@ -11,7 +11,7 @@ export default function Step3Height() {
   // Parse feet/inches from stored value when in ft mode (e.g. "5'11")
   const parseFtValue = (val: string) => {
     const match = val.match(/^(\d+)'(\d+)$/);
-    if (match) return { feet: match[1], inches: match[2] };
+    if (match) return { feet: match[1] ?? "", inches: match[2] ?? "0" };
     return { feet: val || "", inches: "0" };
   };
 

@@ -1,11 +1,39 @@
+# Dependencies
 node_modules/
+
+# Build output
 dist/
+functions/lib/
+*.tsbuildinfo
+
+# Secrets & local config
 .env
 .env.local
-.DS_Store
+.env.*.local
+
+# Test output
+coverage/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
+
+# Emulator artefacts
+.firebase/
 firebase-debug.log
+firestore-debug.log
+ui-debug.log
+database-debug.log
+pubsub-debug.log
+firebase-export-*/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Figma Make export archives (not source — do not commit)
 *.zip
 STRIDE App/
-.firebase/
-.ralph/logs/
 STRIDE Website/

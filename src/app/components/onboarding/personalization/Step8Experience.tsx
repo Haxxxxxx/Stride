@@ -1,6 +1,7 @@
 import { useNavigate } from "react-router";
 import PersonalizationLayout from "./PersonalizationLayout";
 import { useOnboardingStore, getTotalSteps, getCurrentStepNumber } from "../../../../stores/onboardingStore";
+import type { Experience } from "../../../../stores/onboardingStore";
 
 export default function Step8Experience() {
   const navigate = useNavigate();

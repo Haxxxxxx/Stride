@@ -39,7 +39,7 @@ function generateSquadCode(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   let code = "SQD-";
   for (let i = 0; i < 6; i++) {
-    code += chars[bytes[i] % chars.length];
+    code += chars[(bytes[i] ?? 0) % chars.length] ?? "A";
   }
   return code;
 }
@@ -54,7 +54,7 @@ export async function createSquad(
   callsign?: string,
   avatarUrl?: string
 ): Promise<{ squadId: string; code: string }> {
-  const id = crypto.randomUUID().split("-")[0];
+  const id = crypto.randomUUID().split("-")[0] ?? crypto.randomUUID();
   const code = generateSquadCode();
 
   await batchWrite([
@@ -93,7 +93,7 @@ export async function createSquad(
 
 export async function getSquadByCode(code: string): Promise<Squad | null> {
   const results = await queryCollection<Squad>("squads", [where("code", "==", code)]);
-  return results.length > 0 ? results[0] : null;
+  return results[0] ?? null;
 }
 
 export async function getUserSquads(uid: string): Promise<Squad[]> {

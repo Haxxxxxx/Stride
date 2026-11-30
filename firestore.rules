@@ -97,11 +97,6 @@ service cloud.firestore {
       }
     }
 
-    // --- Wallet index: admin SDK only (Cloud Function walletSignIn) ---
-    match /walletIndex/{walletAddress} {
-      allow read, write: if false;
-    }
-
     // --- Rate limiting: admin SDK only (Cloud Functions) ---
     match /_rateLimit/{docId} {
       allow read, write: if false;
