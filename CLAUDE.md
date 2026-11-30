@@ -18,9 +18,13 @@ mockup: Firebase Auth, Firestore, Cloud Functions and real Gemini inference are 
 It is also **not** production-ready — it is being rebuilt on its salvageable core
 against a phased plan (see *Roadmap*).
 
-Phase 0 (toolchain, tests, CI, wallet removal) and Phase 1 (roles, data model,
-rules) are complete. The **new** model and rules are in place and fully tested;
-the screens still read the old shape and are rewritten in Phases 2–3.
+Phases 0–1 are complete (toolchain and CI; roles, data model, rules). The
+**domain and service layers** for Phases 2–3 are complete and tested too.
+
+**What is left is UI**, and UI is blocked on the design system, which is not in
+the repo yet. Per the handover brief: until it arrives, build logic, data and
+tests — do not style anything new. The template importer is separately blocked on
+knowing what form the coach's existing programming takes.
 
 ---
 
@@ -95,9 +99,16 @@ src/
     contexts/        AuthContext
     utils/           behaviorStore, frictionEngine, microLanguage, agentLayer,
                      dateUtils, pick, routeAfterAuth
-  services/          firebase, firestore, auth, gemini, agentPrompts, agentActions,
-                     programGenerator, challenges, squads, notifications
-  domain/model.ts    canonical data model — the contract the rules enforce
+  services/          firebase, firestore, auth, account, sessions, templates,
+                     gemini, agentPrompts, agentActions, programGenerator,
+                     challenges, squads, notifications
+  domain/
+    model.ts         canonical data model — the contract the rules enforce
+    dates.ts         local YYYY-MM-DD calendar arithmetic, DST-safe
+    assignment.ts    template → dated sessions; re-sync planning
+    calendar.ts      what's on a day; reschedule/skip/complete
+    logging.ts       the workout logger, as a pure reducer
+    persistence.ts   local-first write-through for a live workout
   stores/            onboardingStore (Zustand, persisted)
   imports/           Two generated Figma SVG path modules. Do not hand-edit.
   assets/            Five referenced WebP images.
@@ -202,8 +213,8 @@ Still true, and scheduled:
 | --- | --- |
 | 0 ✅ | Toolchain, strict TS, lint, tests, CI, emulators, wallet removal, dead-code purge |
 | 1 ✅ | Custom-claims roles, new data model, allowlist-first rules with full test coverage |
-| 2 | Coach template authoring, assignment, member calendar (view/edit/reschedule/skip) |
-| 3 | Rebuild workout logging as a tested reducer with a kettlebell-capable model |
+| 2 ◐ | Logic + services done. Coach/calendar **screens** blocked on the design system; importer blocked on the coach's file format |
+| 3 ◐ | Reducer, persistence and services done and tested. **Screen** blocked on the design system |
 | 4 | Move AI server-side: one callable, stored proposals, per-member metered balance |
 | 5 | Server-computed streaks and challenge progress, squads, coach challenges, events |
 | 6 | Design system, PWA hardening, account deletion, legal pages, launch |
